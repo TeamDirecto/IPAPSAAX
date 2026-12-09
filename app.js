@@ -58,3 +58,53 @@ const eventsBody=gridTable(eventsPanel,["Folio","Nodo","Acción","IP","Estado","
 async function loadEvents(){const d=await call("/nodes/events?limit=50");if(!Array.isArray(d.events)||!Array.isArray(d.incidents))throw Error("Formato de diagnóstico no reconocido");putRows(eventsBody,d.events,["request_id","node_name","action","ip","status","event_time","result","error_message"]);eventsStatus.textContent="Incidencias: "+d.incidents.map(i=>i.node_name+" ("+(labels[i.state]||i.state)+")").join(", ")+(d.incidents.length?"":"ninguna reportada");}
 async function loadAdmin(){ipTarget.replaceChildren(...allowed.map(t=>new Option(t,t)));ipStatus.textContent="";try{await loadUsers();}catch(e){superPanel.hidden=true;if(e.status===403)return;throw e;}for(const fn of [loadHealth,loadEvents]){try{await fn()}catch(e){message(e.message)}}}
 function clearAdmin(){superPanel.hidden=true;adminUsers=[];for(const b of [usersBody,healthBody,eventsBody,ipBody])b.replaceChildren();for(const p of [usersStatus,healthStatus,eventsStatus,ipStatus])p.textContent="";closeEditor();closeReset();createForm.reset();ipForm.reset();ipTarget.replaceChildren();}
+
+/* Presentation layer: no API calls or permission changes. */
+(function(){
+const workspace=document.getElementById("workspace");
+const isAdmin=!!document.getElementById("targetFilter");
+const brand=document.querySelector(".brand");
+const mark=document.createElement("div");mark.className="brandmark";mark.textContent="D.";mark.setAttribute("aria-hidden","true");const brandText=document.createElement("div");while(brand.firstChild)brandText.append(brand.firstChild);brand.append(mark,brandText);
+const shell=document.createElement("div");shell.className="shell";
+const sidebar=document.createElement("nav");sidebar.className="sidebar";sidebar.setAttribute("aria-label","Módulos");
+const heading=document.createElement("div");heading.className="nav-heading";heading.textContent="ESPACIO DE TRABAJO";sidebar.append(heading);
+const content=document.createElement("div");content.style.minWidth="0";
+const pagehead=document.createElement("div");pagehead.className="pagehead";const h=document.createElement("h1"),sub=document.createElement("p");pagehead.append(h,sub);content.append(pagehead);
+const entries=[];let current=0;
+function register(name,description,panels,access){const b=document.createElement("button");b.type="button";b.textContent=name;sidebar.append(b);const index=entries.length;entries.push({name,description,panels,b,access});b.onclick=()=>show(index);}
+const superContainer=isAdmin?superPanel:null;
+if(isAdmin){
+ const metrics=workspace.querySelector(".metrics"),requestCard=workspace.querySelector(".card");
+ register("Resumen y solicitudes","Gestiona autorizaciones y consulta su estado.",[metrics,requestCard]);
+ register("Consulta de IP","Contrasta los registros del IVR y de IPManager.",[ipPanel]);
+ register("Usuarios y permisos","Administra cuentas y destinos autorizados.",[usersPanel],superContainer);
+ register("Monitoreo de nodos","Consulta heartbeats y sincronización de reglas.",[healthPanel],superContainer);
+ register("Diagnóstico","Revisa incidencias y operaciones recientes.",[eventsPanel],superContainer);
+ for(const p of [metrics,requestCard,ipPanel])content.append(p);
+ content.append(superContainer);
+}else{
+ const cards=[...workspace.querySelectorAll(".grid > .card")];
+ register("Nueva solicitud","Registra una IP pública para un destino autorizado.",[cards[0]]);
+ register("Consultar folio","Consulta el estado de una solicitud existente.",[cards[1]]);
+ for(const p of cards)content.append(p);
+}
+const footer=document.createElement("small");footer.textContent="Directo · IP Manager SAAX";sidebar.append(footer);
+shell.append(sidebar,content);workspace.replaceChildren(shell);
+function show(index){if(!entries[index]||entries[index].access?.hidden)index=0;current=index;entries.forEach((e,i)=>{e.b.hidden=!!e.access?.hidden;e.b.setAttribute("aria-current",String(i===index));for(const p of e.panels)p.hidden=i!==index;});h.textContent=entries[index].name;sub.textContent=entries[index].description;}
+show(0);
+new MutationObserver(()=>{if(workspace.hidden){show(0);}else show(current);}).observe(workspace,{attributes:true,attributeFilter:["hidden"]});
+if(superContainer)new MutationObserver(()=>show(current)).observe(superContainer,{attributes:true,attributeFilter:["hidden"]});
+const statusMap={PENDING:["Pendiente","warn"],APPLYING:["Aplicando","info"],ACTIVE:["Activa","good"],REVOKING:["Revocando","warn"],REVOKED:["Revocada",""],REJECTED:["Rechazada","bad"],ERROR:["Error","bad"],COMPLETED:["Completado","good"],RECEIVED:["Recibido","info"],SYNCED:["Sincronizado","good"],"Sincronizado":["Sincronizado","good"],"Heartbeat atrasado":["Heartbeat atrasado","warn"],"Diferencia detectada":["Diferencia detectada","bad"],"Sin información":["Sin información",""],UNKNOWN:["Sin información",""]};
+function decorate(){for(const table of workspace.querySelectorAll("table")){const heads=[...table.querySelectorAll("thead th")].map(x=>x.textContent.trim());for(const tr of table.querySelectorAll("tbody tr")){for(const [i,td] of [...tr.cells].entries()){if(!["Estado","Estado del agente","Activo"].includes(heads[i])||td.children.length)continue;const value=td.textContent.trim();const info=statusMap[value]||(heads[i]==="Activo"?(value==="Sí"?["Sí","good"]:value==="No"?["No","bad"]:null):null);if(!info)continue;const tag=document.createElement("span");tag.className="pill "+info[1];tag.textContent=info[0];td.replaceChildren(tag);}}}}
+new MutationObserver(decorate).observe(workspace,{childList:true,subtree:true});decorate();
+if(!isAdmin){const result=document.getElementById("checkResult");new MutationObserver(()=>{const raw=result.textContent;if(!raw.startsWith("{"))return;try{const d=JSON.parse(raw);if(!d.node_sources)return;const source={BOTH:"IVR + IPManager",IP_MANAGER:"IPManager",IVR_LEGACY:"IVR legacy",NEW:"Sin registro",UNKNOWN:"No verificable"};result.textContent="Resultado: "+(d.result_v3||"—")+"\n"+Object.entries(d.node_sources).map(([n,v])=>n+" · "+(source[v]||v)).join("\n")+(d.unknown_nodes?.length?"\nHay nodos sin información vigente.":"");}catch{}}).observe(result,{childList:true,characterData:true,subtree:true});}
+if(isAdmin&&typeof HTMLDialogElement!=="undefined"){
+ function modalize(form){const dialog=document.createElement("dialog");dialog.setAttribute("aria-label",form.querySelector("h3")?.textContent||"Administrar usuario");usersPanel.append(dialog);dialog.append(form);const error=document.createElement("p");error.className="dialog-error";error.setAttribute("role","status");dialog.append(error);function sync(){if(!form.hidden&&!dialog.open&&!workspace.hidden){error.textContent="";dialog.showModal();}else if(form.hidden&&dialog.open)dialog.close();}new MutationObserver(sync).observe(form,{attributes:true,attributeFilter:["hidden"]});new MutationObserver(()=>{if(dialog.open)error.textContent=usersStatus.textContent;}).observe(usersStatus,{childList:true,characterData:true,subtree:true});dialog.addEventListener("cancel",e=>{e.preventDefault();if(form.querySelector("button[type=submit]")?.disabled)return;form.reset();form.hidden=true;});return dialog;}
+ createForm.hidden=true;
+ const createDialog=modalize(createForm);modalize(editor);modalize(resetForm);
+ const createButton=document.createElement("button");createButton.type="button";createButton.textContent="+ Nuevo usuario";usersPanel.insertBefore(createButton,usersPanel.querySelector(".scroll"));createButton.onclick=()=>{createForm.reset();createForm.hidden=false;};
+ const cancel=document.createElement("button");cancel.type="button";cancel.className="secondary";cancel.textContent="Cancelar";cancel.onclick=()=>{if(createForm.querySelector("button[type=submit]")?.disabled)return;createForm.reset();createForm.hidden=true;};createForm.append(cancel);
+ new MutationObserver(()=>{if(createDialog.open&&usersStatus.textContent==="Usuario creado.")createForm.hidden=true;}).observe(usersStatus,{childList:true,subtree:true,characterData:true});
+ new MutationObserver(()=>{if(workspace.hidden){createForm.reset();createForm.hidden=true;for(const d of usersPanel.querySelectorAll("dialog[open]"))d.close();}}).observe(workspace,{attributes:true,attributeFilter:["hidden"]});
+}
+})();
